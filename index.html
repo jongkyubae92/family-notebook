@@ -24,7 +24,7 @@ label{display:block;margin:12px 0}
 .main{background:var(--main);color:var(--on);font-weight:bold}
 .row{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
 .tabs{gap:4px;padding:4px;border-radius:16px;background:var(--line)}
-.tabs button{flex:1;background:none;padding:8px 2px;white-space:nowrap}
+.tabs button{flex:1 1 auto;background:none;padding:8px 2px;white-space:nowrap}
 .tabs{flex-wrap:nowrap}
 .tabs .on{background:var(--card);color:var(--main);font-weight:bold}
 .card{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:16px;margin-top:14px;overflow-wrap:anywhere}
@@ -121,8 +121,8 @@ dialog::backdrop{background:#0009}
 <p class="note">아이디 주인, 예금주, 카드의 이름 칸에 자동으로 들어갑니다. 저장할 때마다 바꿀 수 있습니다.</p>
 <label>이름<input id="meName" required pattern=".*\S.*" autocomplete="off"></label>
 <div class="row"><button class="main">확인</button><button type="button" id="meCancel">취소</button></div></form></dialog>
-<dialog id="linkDlg" aria-label="사이트 추가"><form method="dialog"><b>이 아이디로 로그인하는 사이트</b>
-<label>사이트 이름<input id="linkName" required pattern=".*[^\s,].*" autocomplete="off"></label><p class="note">쉼표(,)로 나누면 여러 개를 한 번에 넣을 수 있습니다.</p>
+<dialog id="linkDlg" aria-label="사이트/어플 추가"><form method="dialog"><b>이 아이디로 로그인하는 사이트/어플</b>
+<label>사이트/어플 이름<input id="linkName" required pattern=".*[^\s,].*" autocomplete="off"></label><p class="note">쉼표(,)로 나누면 여러 개를 한 번에 넣을 수 있습니다.</p>
 <div class="row"><button class="main">추가</button><button type="button" id="linkCancel">취소</button></div></form></dialog>
 <dialog id="bulkDlg" class="full" aria-label="한꺼번에 넣기"><button id="bulkBack" class="back">‹ 그만두기</button>
 <div id="bulkIn"><b>한꺼번에 넣기</b><p class="note">적어 둔 내용을 붙여 넣으세요. 이 휴대폰 안에서만 정리하고 밖으로 보내지 않습니다.</p>
@@ -141,7 +141,7 @@ const ME = 'family-notebook-me';
 const ITER = 600000;
 const SHOW_MS = 30000;
 const KINDS = {
-  site: {title: '사이트', fields: [['name', '사이트 이름'], ['owner', '아이디 주인'], ['user', '아이디']], secrets: ['비밀번호']},
+  site: {title: '사이트/어플', fields: [['name', '사이트/어플 이름'], ['owner', '아이디 주인'], ['user', '아이디']], secrets: ['비밀번호']},
   bank: {title: '계좌', fields: [['name', '은행'], ['owner', '예금주']], secrets: ['계좌번호'], extra: [['memo', '목적']]},
   card: {title: '카드', fields: [['name', '카드회사'], ['owner', '이름']], secrets: ['카드번호', 'CVC']},
   wifi: {title: '와이파이', fields: [['name', '이름(장소)']], secrets: ['비밀번호']},
@@ -362,12 +362,12 @@ function linkChips(links) {
 function linkSection(item) {
   const box = el('div', '', 'links'), links = item.links || [];
   const change = next => { save({...data, items: data.items.map(i => i.id === item.id ? {...i, links: next} : i)}); render(); };
-  if (links.length) box.append(el('p', `이 아이디로 로그인하는 사이트 (${links.length})`, 'note'));
+  if (links.length) box.append(el('p', `이 아이디로 로그인하는 사이트/어플 (${links.length})`, 'note'));
   for (const l of links) {
     const row = el('div', '', 'link'), b = btn('빼기', () => { if (confirm(l + '을(를) 뺄까요?')) change(links.filter(x => x !== l)); });
     b.ariaLabel = l + ' 빼기'; row.append(mark(l), el('span', l, 'names'), b); box.append(row);
   }
-  box.append(btn(links.length ? '+ 사이트 추가' : '+ 간편로그인 사이트 추가', () => {
+  box.append(btn(links.length ? '+ 사이트/어플 추가' : '+ 간편로그인 사이트/어플 추가', () => {
     $('linkName').value = '';
     $('linkDlg').querySelector('form').onsubmit = () => {
       const added = $('linkName').value.split(',').map(x => x.trim()).filter(Boolean);

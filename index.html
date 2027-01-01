@@ -42,6 +42,11 @@ label{display:block;margin:12px 0}
 .item small{font-size:16px;color:var(--sub)}
 .item::after{content:'›';font-size:26px;color:var(--sub)}
 #search{margin-top:14px}
+#sortBar{justify-content:flex-end}
+#sortBar button{background:none;color:var(--main);font-weight:bold;padding:8px 4px;margin-left:12px}
+div.item::after{content:none}
+.item button{flex:none;width:52px;padding:0;font-size:20px}
+.item button:disabled{opacity:.3}
 textarea,select{font:inherit;color:inherit;width:100%;min-height:48px;border:1px solid var(--sub);border-radius:12px;padding:10px 14px;background:var(--card)}
 #bulkText{height:40dvh}
 #left{white-space:pre-wrap;overflow-wrap:anywhere}
@@ -71,6 +76,7 @@ dialog::backdrop{background:#0009}
 <h1>보안 수첩</h1>
 <div class="row tabs" id="tabs"></div>
 <input type="search" id="search" aria-label="찾기" placeholder="찾기" autocomplete="off">
+<div id="sortBar" class="row"></div>
 <div id="list"></div>
 <button id="add" class="main">새로 추가</button>
 <p class="note">아이디, 비밀번호, 계좌번호, 카드번호는 누르면 복사됩니다.<br>계좌 비밀번호, 보안카드 번호, 인증서 비밀번호는 적지 마세요.</p>
@@ -114,7 +120,7 @@ const KINDS = {
 // secrets가 여러 개면 줄바꿈으로 이어 한 덩어리로 암호화한다
 // 저장 형태: {salt, check, items:[{id, kind, name, owner, user, secret}]}  check와 secret은 암호문
 let data = JSON.parse(localStorage.getItem(STORE) || 'null');
-let kind = 'site', key = null, shown = {}, timer, editing = null, detailId = null;
+let kind = 'site', key = null, shown = {}, timer, editing = null, detailId = null, sorting = false;
 
 const b64 = buf => btoa(String.fromCharCode(...new Uint8Array(buf)));
 const unb64 = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
@@ -209,16 +215,38 @@ function render() {
     return b;
   }));
   const items = data ? data.items.filter(i => i.kind === kind) : [];
+  if (items.length < 2) sorting = false;
   const word = $('search').value.trim().toLowerCase();
   const found = items.filter(i => [i.name, i.owner, i.user].some(v => v?.toLowerCase().includes(word)));
-  $('search').hidden = !items.length;
-  $('list').replaceChildren(...(found.length ? found.map(listItem) :
+  $('search').hidden = !items.length || sorting;
+  $('sortBar').replaceChildren(...(items.length < 2 || word ? [] : sorting ? [
+    btn('가나다순으로', () => reorder([...items].sort((a, b) => a.name.localeCompare(b.name, 'ko')))),
+    btn('다 됐어요', () => { sorting = false; render(); }),
+  ] : [btn('순서 바꾸기', () => { sorting = true; render(); })]));
+  $('list').replaceChildren(...(found.length ? found.map(sorting ? sortItem : listItem) :
     [el('p', items.length ? '찾는 내용이 없습니다.' : '아직 저장한 ' + KINDS[kind].title + ' 정보가 없습니다.', 'note')]));
   const item = items.find(i => i.id === detailId);
   $('detail').replaceChildren(...(item ? [card(item)] : []));
   if (!item) $('detailDlg').close();
 }
 function mark(item) { return el('span', [...item.name][0], 'mark'); }
+// 지금 종류의 항목만 새 순서로 바꾸고, 다른 종류의 자리는 그대로 둔다
+function reorder(items) {
+  const next = [...items];
+  save({...data, items: data.items.map(i => i.kind === kind ? next.shift() : i)}); render();
+}
+function sortItem(item, n, all) {
+  const row = el('div', '', 'item'), names = el('span', '', 'names');
+  const sub = item.kind === 'site' ? item.user : item.owner;
+  names.append(el('b', item.name)); if (sub) names.append(el('small', sub));
+  const move = (text, label, to) => {
+    const b = btn(text, () => { const next = [...all]; next.splice(n, 1); next.splice(to, 0, item); reorder(next); });
+    b.ariaLabel = item.name + ' ' + label; b.disabled = to < 0 || to >= all.length;
+    return b;
+  };
+  row.append(names, move('▲', '위로', n - 1), move('▼', '아래로', n + 1));
+  return row;
+}
 function listItem(item) {
   const b = btn('', () => { detailId = item.id; render(); $('detailDlg').showModal(); });
   const names = el('span', '', 'names');
@@ -289,7 +317,7 @@ $('editDlg').querySelector('form').onsubmit = async e => {
 $('editDlg').onclose = () => $('fields').replaceChildren();
 $('editCancel').onclick = () => $('editDlg').close();
 $('add').onclick = async () => { if (data || await getKey()) openEdit(null); };
-function showKind(next) { kind = next; $('search').value = ''; render(); }
+function showKind(next) { kind = next; sorting = false; $('search').value = ''; render(); }
 $('search').oninput = render;
 $('back').onclick = () => $('detailDlg').close();
 $('detailDlg').onclose = () => { detailId = null; shown = {}; render(); };

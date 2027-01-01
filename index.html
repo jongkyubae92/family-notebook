@@ -344,6 +344,7 @@ function mark(name, kind = 'site') {
     for (const ch of key) hash = (hash * 31 + ch.codePointAt(0)) % 100003;
     m.textContent = [...name.trim()][0]; m.style.background = `hsl(${hash * 47 % 360} 45% 32%)`; m.style.color = '#fff';
     if (bank) { m.style.background = bank[1]; m.style.color = inkOn(bank[1]); }
+    if (kind === 'wifi') m.style.background = m.style.color = ''; // 모두 앱 기본색
   }
   return m;
 }

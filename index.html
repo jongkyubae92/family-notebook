@@ -24,7 +24,8 @@ label{display:block;margin:12px 0}
 .main{background:var(--main);color:var(--on);font-weight:bold}
 .row{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
 .tabs{gap:4px;padding:4px;border-radius:16px;background:var(--line)}
-.tabs button{flex:1;background:none}
+.tabs button{flex:1;background:none;padding:8px 2px;white-space:nowrap}
+.tabs{flex-wrap:nowrap}
 .tabs .on{background:var(--card);color:var(--main);font-weight:bold}
 .card{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:16px;margin-top:14px;overflow-wrap:anywhere}
 .head{display:flex;align-items:center;gap:12px;margin-bottom:12px}
@@ -68,11 +69,11 @@ dialog::backdrop{background:#0009}
 </head>
 <body>
 <h1>보안 수첩</h1>
-<div class="row tabs"><button id="tabSite">사이트</button><button id="tabBank">계좌</button></div>
+<div class="row tabs" id="tabs"></div>
 <input type="search" id="search" aria-label="찾기" placeholder="찾기" autocomplete="off">
 <div id="list"></div>
 <button id="add" class="main">새로 추가</button>
-<p class="note">아이디, 비밀번호, 계좌번호는 누르면 복사됩니다.<br>계좌 비밀번호, 보안카드 번호, 인증서 비밀번호는 적지 마세요.</p>
+<p class="note">아이디, 비밀번호, 계좌번호, 카드번호는 누르면 복사됩니다.<br>계좌 비밀번호, 보안카드 번호, 인증서 비밀번호는 적지 마세요.</p>
 <details><summary>백업과 암호 관리</summary><div class="row"><button id="backup">백업 저장</button><button id="restore">백업 불러오기</button><button id="bulk">한꺼번에 넣기</button><button id="changePin">암호 바꾸기</button></div></details>
 <input type="file" id="file" hidden>
 
@@ -105,9 +106,12 @@ const STORE = 'family-notebook';
 const ITER = 600000;
 const SHOW_MS = 30000;
 const KINDS = {
-  site: {title: '사이트', fields: [['name', '사이트 이름'], ['owner', '아이디 주인'], ['user', '아이디']], secret: '비밀번호'},
-  bank: {title: '계좌', fields: [['name', '은행'], ['owner', '예금주']], secret: '계좌번호'},
+  site: {title: '사이트', fields: [['name', '사이트 이름'], ['owner', '아이디 주인'], ['user', '아이디']], secrets: ['비밀번호']},
+  bank: {title: '계좌', fields: [['name', '은행'], ['owner', '예금주']], secrets: ['계좌번호']},
+  card: {title: '카드', fields: [['name', '카드회사'], ['owner', '이름']], secrets: ['카드번호', 'CVC']},
+  wifi: {title: '와이파이', fields: [['name', '이름(장소)']], secrets: ['비밀번호']},
 };
+// secrets가 여러 개면 줄바꿈으로 이어 한 덩어리로 암호화한다
 // 저장 형태: {salt, check, items:[{id, kind, name, owner, user, secret}]}  check와 secret은 암호문
 let data = JSON.parse(localStorage.getItem(STORE) || 'null');
 let kind = 'site', key = null, shown = {}, timer, editing = null, detailId = null;
@@ -126,6 +130,16 @@ async function encrypt(k, text) {
 }
 async function decrypt(k, box) {
   return new TextDecoder().decode(await crypto.subtle.decrypt({name: 'AES-GCM', iv: unb64(box.iv)}, k, unb64(box.ct)));
+}
+
+// 입력 칸 목록. 비밀 칸의 이름은 secret0, secret1이다
+const fieldsOf = kind => [...KINDS[kind].fields, ...KINDS[kind].secrets.map((label, n) => ['secret' + n, label])];
+const optional = f => f === 'owner' || f === 'secret1';
+async function pack(k, id, kind, v) {
+  const item = {id, kind};
+  for (const [f] of KINDS[kind].fields) item[f] = v[f];
+  item.secret = await encrypt(k, KINDS[kind].secrets.map((_, n) => v['secret' + n]).join('\n'));
+  return item;
 }
 
 function save(next) { localStorage.setItem(STORE, JSON.stringify(next)); data = next; }
@@ -189,8 +203,11 @@ async function copy(text) {
 }
 
 function render() {
-  $('tabSite').className = kind === 'site' ? 'on' : '';
-  $('tabBank').className = kind === 'bank' ? 'on' : '';
+  $('tabs').replaceChildren(...Object.keys(KINDS).map(k => {
+    const b = btn(KINDS[k].title, () => showKind(k));
+    if (k === kind) { b.className = 'on'; b.ariaCurrent = 'true'; }
+    return b;
+  }));
   const items = data ? data.items.filter(i => i.kind === kind) : [];
   const word = $('search').value.trim().toLowerCase();
   const found = items.filter(i => [i.name, i.owner, i.user].some(v => v?.toLowerCase().includes(word)));
@@ -205,7 +222,9 @@ function mark(item) { return el('span', [...item.name][0], 'mark'); }
 function listItem(item) {
   const b = btn('', () => { detailId = item.id; render(); $('detailDlg').showModal(); });
   const names = el('span', '', 'names');
-  names.append(el('b', item.name), el('small', item.kind === 'site' ? item.user : item.owner));
+  names.append(el('b', item.name));
+  const sub = item.kind === 'site' ? item.user : item.owner;
+  if (sub) names.append(el('small', sub));
   b.className = 'item'; b.append(mark(item), names);
   return b;
 }
@@ -225,9 +244,14 @@ function card(item) {
     shown[item.id] = text; render();
     return text;
   };
-  c.append(tap(spec.secret, open ? shown[item.id] : '••••••', async () => {
-    const text = await reveal(); if (text !== null) copy(text);
-  }));
+  spec.secrets.forEach((label, n) => {
+    const value = open ? shown[item.id].split('\n')[n] : '••••••';
+    if (value) c.append(tap(label, value, async () => {
+      const text = await reveal(); if (text === null) return;
+      const part = text.split('\n')[n];
+      if (part) copy(part); else toast('저장된 ' + label + ' 정보가 없습니다');
+    }));
+  });
   const row = el('div', '', 'row');
   row.append(open ? btn('가리기', lock) : btn('보기', reveal));
   row.append(btn('고치기', async () => {
@@ -242,12 +266,13 @@ function card(item) {
 
 function openEdit(item, secret) {
   editing = item;
+  const parts = (secret || '').split('\n');
   const spec = KINDS[kind];
   $('editTitle').textContent = spec.title + (item ? ' 고치기' : ' 추가');
-  $('fields').replaceChildren(...[...spec.fields, ['secret', spec.secret]].map(([f, label]) => {
+  $('fields').replaceChildren(...fieldsOf(kind).map(([f, label]) => {
     const l = el('label', label), i = el('input');
-    i.name = f; i.required = f !== 'owner'; i.autocomplete = 'off'; i.autocapitalize = 'none'; i.spellcheck = false;
-    i.value = f === 'secret' ? secret || '' : item?.[f] || '';
+    i.name = f; i.required = !optional(f); i.autocomplete = 'off'; i.autocapitalize = 'none'; i.spellcheck = false;
+    i.value = (f.startsWith('secret') ? parts[f.slice(6)] : item?.[f]) || '';
     l.append(i); return l;
   }));
   $('editDlg').showModal();
@@ -256,7 +281,7 @@ $('editDlg').querySelector('form').onsubmit = async e => {
   e.preventDefault();
   const v = Object.fromEntries([...$('fields').querySelectorAll('input')].map(i => [i.name, i.value.trim()]));
   const k = await getKey(); if (!k) return;
-  const item = {...v, id: editing?.id || crypto.randomUUID(), kind, secret: await encrypt(k, v.secret)};
+  const item = await pack(k, editing?.id || crypto.randomUUID(), kind, v);
   save({...data, items: editing ? data.items.map(i => i.id === item.id ? item : i) : [...data.items, item]});
   delete shown[item.id]; $('search').value = '';
   $('editDlg').close(); render(); toast('저장했습니다');
@@ -265,8 +290,6 @@ $('editDlg').onclose = () => $('fields').replaceChildren();
 $('editCancel').onclick = () => $('editDlg').close();
 $('add').onclick = async () => { if (data || await getKey()) openEdit(null); };
 function showKind(next) { kind = next; $('search').value = ''; render(); }
-$('tabSite').onclick = () => showKind('site');
-$('tabBank').onclick = () => showKind('bank');
 $('search').oninput = render;
 $('back').onclick = () => $('detailDlg').close();
 $('detailDlg').onclose = () => { detailId = null; shown = {}; render(); };
@@ -287,7 +310,7 @@ function parseNotes(text) {
     if (danger >= 0) { left.push(line.slice(danger)); line = line.slice(0, danger).trim(); if (!line) continue; }
     const bank = line.match(/^([가-힣\s]*?)\s*(?:계좌(?:번호)?)?[\s:]*(\d[\d\s-]{7,}\d)\s*([가-힣]{2,4})?$/);
     if (bank && !/번호|전화|핸드폰|휴대폰/.test(bank[1])) {
-      items.push({kind: 'bank', name: bank[1].trim() || last.replace(/\s*인터넷.*$/, ''), owner: bank[3] || '', user: '', secret: bank[2].trim()});
+      items.push({kind: 'bank', name: bank[1].trim() || last.replace(/\s*인터넷.*$/, ''), owner: bank[3] || '', user: '', secret0: bank[2].trim()});
       continue;
     }
     const m = line.match(/^(.*?)([A-Za-z][\w.+-]{3,}(?:@[\w.-]+)?)[\s\/:,|]+(.+)$/);
@@ -301,7 +324,7 @@ function parseNotes(text) {
     const secret = label ? label[1].replace(/\s*\(.*\)$/, '') : rest.replace(/^[\s:\/,|]+/, '').split(/\s+/)[0];
     const extra = rest.slice(rest.indexOf(secret) + secret.length).trim();
     if (extra) left.push((name || user) + ': ' + extra);
-    items.push({kind: 'site', name, owner: '', user, secret});
+    items.push({kind: 'site', name, owner: '', user, secret0: secret});
     last = name;
   }
   return {items, left};
@@ -316,10 +339,9 @@ function bulkCard(item) {
   const draw = () => {
     for (const i of body.querySelectorAll('input')) item[i.name] = i.value;
     item.kind = sel.value;
-    const spec = KINDS[item.kind];
-    body.replaceChildren(...[...spec.fields, ['secret', spec.secret]].map(([f, label]) => {
+    body.replaceChildren(...fieldsOf(item.kind).map(([f, label]) => {
       const l = el('label', label), i = el('input');
-      i.name = f; i.required = f !== 'owner'; i.autocomplete = 'off'; i.autocapitalize = 'none'; i.spellcheck = false; i.value = item[f] || '';
+      i.name = f; i.required = !optional(f); i.autocomplete = 'off'; i.autocapitalize = 'none'; i.spellcheck = false; i.value = item[f] || '';
       l.append(i); return l;
     }));
   };
@@ -347,7 +369,7 @@ $('bulkOut').onsubmit = async e => {
   if (!rows.length) return toast('저장할 내용이 없습니다');
   const owner = $('bulkOwner').value.trim();
   const k = await getKey(); if (!k || !$('bulkDlg').open) return;
-  const added = await Promise.all(rows.map(async v => ({...v, owner: v.owner || owner, id: crypto.randomUUID(), secret: await encrypt(k, v.secret)})));
+  const added = await Promise.all(rows.map(v => pack(k, crypto.randomUUID(), v.kind, {...v, owner: v.owner || owner})));
   save({...data, items: [...data.items, ...added]});
   $('bulkDlg').close(); $('search').value = ''; render(); toast(added.length + '개를 저장했습니다. 백업도 저장해 주세요.');
 };

@@ -41,12 +41,15 @@ label{display:block;margin:12px 0}
 .item small{font-size:16px;color:var(--sub)}
 .item::after{content:'›';font-size:26px;color:var(--sub)}
 #search{margin-top:14px}
-#detailDlg{width:100vw;max-width:none;height:100dvh;max-height:none;border-radius:0;padding:16px;background:var(--bg)}
-#detailDlg[open]{animation:grow .22s ease-out}
-#detailDlg>*{max-width:528px;margin-inline:auto}
-#back{display:block;margin-left:max(0px,calc(50% - 264px));background:none;color:var(--main);font-weight:bold;padding-left:0}
+textarea,select{font:inherit;color:inherit;width:100%;min-height:48px;border:1px solid var(--sub);border-radius:12px;padding:10px 14px;background:var(--card)}
+#bulkText{height:40dvh}
+#left{white-space:pre-wrap;overflow-wrap:anywhere}
+.full{width:100vw;max-width:none;height:100dvh;max-height:none;border-radius:0;padding:16px;background:var(--bg)}
+.full[open]{animation:grow .22s ease-out}
+.full>*{max-width:528px;margin-inline:auto}
+.back{display:block;margin-left:max(0px,calc(50% - 264px));background:none;color:var(--main);font-weight:bold;padding-left:0}
 @keyframes grow{from{transform:scale(.85);opacity:0}}
-@media(prefers-reduced-motion:reduce){#detailDlg[open]{animation:none}}
+@media(prefers-reduced-motion:reduce){.full[open]{animation:none}}
 .card .row button{flex:1;padding:8px 4px;white-space:nowrap;background:none;border:1px solid var(--line)}
 #add{width:100%;min-height:56px;margin-top:16px;font-size:20px}
 details{margin-top:24px;border-top:1px solid var(--line)}
@@ -70,7 +73,7 @@ dialog::backdrop{background:#0009}
 <div id="list"></div>
 <button id="add" class="main">새로 추가</button>
 <p class="note">아이디, 비밀번호, 계좌번호는 누르면 복사됩니다.<br>계좌 비밀번호, 보안카드 번호, 인증서 비밀번호는 적지 마세요.</p>
-<details><summary>백업과 암호 관리</summary><div class="row"><button id="backup">백업 저장</button><button id="restore">백업 불러오기</button><button id="changePin">암호 바꾸기</button></div></details>
+<details><summary>백업과 암호 관리</summary><div class="row"><button id="backup">백업 저장</button><button id="restore">백업 불러오기</button><button id="bulk">한꺼번에 넣기</button><button id="changePin">암호 바꾸기</button></div></details>
 <input type="file" id="file" hidden>
 
 <dialog id="pinDlg"><form method="dialog">
@@ -85,7 +88,15 @@ dialog::backdrop{background:#0009}
   <b id="editTitle"></b><div id="fields"></div>
   <div class="row"><button class="main">저장</button><button type="button" id="editCancel">취소</button></div>
 </form></dialog>
-<dialog id="detailDlg" aria-label="자세히 보기"><button id="back">‹ 목록으로</button><div id="detail"></div></dialog>
+<dialog id="detailDlg" class="full" aria-label="자세히 보기"><button id="back" class="back">‹ 목록으로</button><div id="detail"></div></dialog>
+<dialog id="bulkDlg" class="full" aria-label="한꺼번에 넣기"><button id="bulkBack" class="back">‹ 그만두기</button>
+<div id="bulkIn"><b>한꺼번에 넣기</b><p class="note">적어 둔 내용을 붙여 넣으세요. 이 휴대폰 안에서만 정리하고 밖으로 보내지 않습니다.</p>
+<textarea id="bulkText" aria-label="붙여 넣을 내용" autocomplete="off" autocapitalize="none" spellcheck="false"></textarea>
+<div class="row"><button id="bulkParse" class="main">정리하기</button></div></div>
+<form id="bulkOut" hidden><b id="bulkCount"></b><p class="note">자동으로 나눈 것이라 틀릴 수 있습니다. 하나씩 확인하고 고쳐 주세요.</p>
+<label>주인이 모두 같으면 여기에 적으세요<input id="bulkOwner" autocomplete="off"></label>
+<div id="bulkList"></div><div id="leftBox" class="card"><b>넣지 않은 내용</b><p class="note">필요한 것은 직접 추가해 주세요. 계좌 비밀번호 같은 내용은 일부러 뺐습니다.</p><div id="left"></div></div>
+<div class="row"><button class="main">모두 저장</button></div></form></dialog>
 <div id="toast" role="status" popover="manual"></div>
 
 <script>
@@ -259,6 +270,87 @@ $('tabBank').onclick = () => showKind('bank');
 $('search').oninput = render;
 $('back').onclick = () => $('detailDlg').close();
 $('detailDlg').onclose = () => { detailId = null; shown = {}; render(); };
+
+// 자유롭게 적은 글을 사이트와 계좌로 나눈다. 나누지 못한 내용은 버리지 않고 left로 돌려준다.
+function parseNotes(text) {
+  // '다나와hong61'처럼 한글 바로 뒤에 붙은 아이디에서 가장 흔한 앞부분을 찾아, 영어 이름과 붙은 아이디를 나눌 때 쓴다
+  const count = {};
+  for (const [, w] of text.matchAll(/[가-힣]([A-Za-z]{3,})\d/g)) count[w.toLowerCase()] = (count[w.toLowerCase()] || 0) + 1;
+  const stem = Object.keys(count).filter(w => count[w] > 1).sort((a, b) => count[b] - count[a])[0];
+  if (stem) text = text.replace(new RegExp('(\\d)([A-Z][A-Za-z]*?|[가-힣]+)(?=' + stem + '\\w*[ \\t])', 'g'), '$1\n$2');
+  const items = [], left = [];
+  let last = '';
+  for (let line of text.split(/\r?\n/)) {
+    line = line.trim();
+    if (!line) continue;
+    const danger = line.search(/계좌\s*비밀|계좌\s*비번|이중\s*비밀|보안\s*카드|인증서|마이핀|주민/);
+    if (danger >= 0) { left.push(line.slice(danger)); line = line.slice(0, danger).trim(); if (!line) continue; }
+    const bank = line.match(/^([가-힣\s]*?)\s*(?:계좌(?:번호)?)?[\s:]*(\d[\d\s-]{7,}\d)\s*([가-힣]{2,4})?$/);
+    if (bank && !/번호|전화|핸드폰|휴대폰/.test(bank[1])) {
+      items.push({kind: 'bank', name: bank[1].trim() || last.replace(/\s*인터넷.*$/, ''), owner: bank[3] || '', user: '', secret: bank[2].trim()});
+      continue;
+    }
+    const m = line.match(/^(.*?)([A-Za-z][\w.+-]{3,}(?:@[\w.-]+)?)[\s\/:,|]+(.+)$/);
+    if (!m) { left.push(line); continue; }
+    let [, name, user, rest] = m;
+    const at = stem ? user.toLowerCase().lastIndexOf(stem) : -1;
+    if (at > 0) { name += user.slice(0, at); user = user.slice(at); }
+    else if (!name.trim() && /^\S+\s+\S/.test(rest)) { name = user; [, user, rest] = rest.match(/^(\S+)\s+(.+)$/); }
+    name = name.replace(/(아이디|ID|[\s:\/,|-])+$/i, '').trim();
+    const label = rest.match(/^[\s:\/,|]*(?:비밀번호|비번|암호|패스워드|pw)[\s:]+(.+)$/i);
+    const secret = label ? label[1].replace(/\s*\(.*\)$/, '') : rest.replace(/^[\s:\/,|]+/, '').split(/\s+/)[0];
+    const extra = rest.slice(rest.indexOf(secret) + secret.length).trim();
+    if (extra) left.push((name || user) + ': ' + extra);
+    items.push({kind: 'site', name, owner: '', user, secret});
+    last = name;
+  }
+  return {items, left};
+}
+
+function bulkCard(item) {
+  const c = el('div', '', 'card'), sel = el('select');
+  sel.name = 'kind'; sel.ariaLabel = '종류';
+  for (const k in KINDS) sel.append(new Option(KINDS[k].title, k));
+  sel.value = item.kind;
+  const body = el('div');
+  const draw = () => {
+    for (const i of body.querySelectorAll('input')) item[i.name] = i.value;
+    item.kind = sel.value;
+    const spec = KINDS[item.kind];
+    body.replaceChildren(...[...spec.fields, ['secret', spec.secret]].map(([f, label]) => {
+      const l = el('label', label), i = el('input');
+      i.name = f; i.required = f !== 'owner'; i.autocomplete = 'off'; i.autocapitalize = 'none'; i.spellcheck = false; i.value = item[f] || '';
+      l.append(i); return l;
+    }));
+  };
+  sel.onchange = draw; draw();
+  const drop = btn('빼기', () => { c.remove(); countBulk(); }), row = el('div', '', 'row');
+  drop.type = 'button'; row.append(drop); c.append(sel, body, row);
+  return c;
+}
+function countBulk() { $('bulkCount').textContent = $('bulkList').children.length + '개를 찾았습니다'; }
+$('bulk').onclick = () => { $('bulkIn').hidden = false; $('bulkOut').hidden = true; $('bulkDlg').showModal(); };
+$('bulkParse').onclick = () => {
+  const {items, left} = parseNotes($('bulkText').value);
+  if (!items.length) return toast('나눌 수 있는 내용이 없습니다');
+  $('bulkList').replaceChildren(...items.map(bulkCard)); countBulk();
+  $('left').textContent = left.join('\n'); $('leftBox').hidden = !left.length;
+  $('bulkIn').hidden = true; $('bulkOut').hidden = false; $('bulkDlg').scrollTop = 0;
+};
+const stopBulk = () => { if (!$('bulkText').value || confirm('저장하지 않고 그만둘까요?')) $('bulkDlg').close(); };
+$('bulkBack').onclick = stopBulk;
+$('bulkDlg').oncancel = e => { e.preventDefault(); stopBulk(); };
+$('bulkDlg').onclose = () => { $('bulkText').value = $('bulkOwner').value = $('left').textContent = ''; $('bulkList').replaceChildren(); };
+$('bulkOut').onsubmit = async e => {
+  e.preventDefault();
+  const rows = [...$('bulkList').children].map(c => Object.fromEntries([...c.querySelectorAll('input,select')].map(i => [i.name, i.value.trim()])));
+  if (!rows.length) return toast('저장할 내용이 없습니다');
+  const owner = $('bulkOwner').value.trim();
+  const k = await getKey(); if (!k || !$('bulkDlg').open) return;
+  const added = await Promise.all(rows.map(async v => ({...v, owner: v.owner || owner, id: crypto.randomUUID(), secret: await encrypt(k, v.secret)})));
+  save({...data, items: [...data.items, ...added]});
+  $('bulkDlg').close(); $('search').value = ''; render(); toast(added.length + '개를 저장했습니다. 백업도 저장해 주세요.');
+};
 
 $('backup').onclick = () => {
   if (!data) return toast('저장한 내용이 없습니다');

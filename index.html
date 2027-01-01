@@ -3,38 +3,74 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<!-- default-src 'none': 이 페이지는 어떤 서버와도 통신하지 못한다 -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; form-action 'none'">
-<title>우리집 수첩</title>
+<!-- 입력한 내용을 밖으로 보내지 못하게 막는다. 예외는 같은 주소의 아이콘과 manifest 읽기뿐이다 -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; manifest-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; form-action 'none'">
+<title>보안 수첩</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<meta name="theme-color" content="#f3f1ea" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#161b18" media="(prefers-color-scheme: dark)">
 <style>
+:root{color-scheme:light dark;--bg:#f3f1ea;--card:#fff;--ink:#22302a;--sub:#5d6a63;--line:#dfdccf;--main:#1f5c45;--on:#fff;--soft:#e6efe9;--err:#b3261e}
+@media(prefers-color-scheme:dark){:root{--bg:#161b18;--card:#212824;--ink:#edf1ee;--sub:#a9b5ae;--line:#37413b;--main:#8fd0b1;--on:#10261c;--soft:#2b3831;--err:#ffb4ab}}
 *{box-sizing:border-box}
-body{margin:0 auto;max-width:560px;padding:16px;font:18px/1.5 sans-serif;background:#f4f5f2;color:#1d2521}
-h1{font-size:24px;margin:0 0 12px}
-button,input{font:inherit;min-height:48px;border-radius:10px;border:1px solid #aab3ad;padding:8px 14px;background:#fff;color:inherit}
-input{width:100%}
-label{display:block;margin:10px 0}
-.main{background:#1f5c45;color:#fff;border-color:#1f5c45}
-.row{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
-.tabs button{flex:1}
-.card{background:#fff;border-radius:12px;padding:14px;margin-top:12px;overflow-wrap:anywhere}
-.card b{font-size:20px}
-.tap{display:block;width:100%;margin-top:8px;text-align:left;background:#eef3ef;overflow-wrap:anywhere}
-dialog{border:0;border-radius:14px;padding:18px;width:min(92vw,440px)}
-dialog::backdrop{background:#0008}
-.note{font-size:16px;color:#4d5952}
-.err{color:#b3261e;margin:0}
-#toast{position:fixed;bottom:20px;left:50%;transform:translateX(-50%);background:#1d2521;color:#fff;padding:10px 18px;border-radius:10px;width:max-content;max-width:90vw}
+body{word-break:keep-all;margin:0 auto;max-width:560px;padding:20px 16px 40px;font:18px/1.5 sans-serif;background:var(--bg);color:var(--ink)}
+h1{font-size:28px;letter-spacing:-.02em;margin:4px 0 16px}
+button,input,summary{font:inherit;min-height:48px;border-radius:12px;color:inherit}
+button{border:0;padding:8px 16px;background:var(--soft);cursor:pointer}
+input{width:100%;border:1px solid var(--sub);padding:8px 14px;background:var(--card);margin-top:4px}
+:focus-visible{outline:3px solid var(--main);outline-offset:2px}
+label{display:block;margin:12px 0}
+.main{background:var(--main);color:var(--on);font-weight:bold}
+.row{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
+.tabs{gap:4px;padding:4px;border-radius:16px;background:var(--line)}
+.tabs button{flex:1;background:none}
+.tabs .on{background:var(--card);color:var(--main);font-weight:bold}
+.card{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:16px;margin-top:14px;overflow-wrap:anywhere}
+.head{display:flex;align-items:center;gap:12px;margin-bottom:12px}
+.mark{flex:none;width:46px;height:46px;border-radius:14px;display:grid;place-items:center;background:var(--main);color:var(--on);font-size:22px;font-weight:bold}
+.head b{display:block;font-size:21px;line-height:1.3}
+.head small{font-size:16px;color:var(--sub)}
+.tap{display:flex;align-items:center;gap:10px;width:100%;margin-top:8px;text-align:left}
+.tap .v{flex:1;min-width:0;font-size:20px;font-weight:bold}
+.tap small{display:block;font-size:15px;font-weight:normal;color:var(--sub)}
+.tap i{flex:none;font-style:normal;color:var(--main);font-weight:bold}
+.item{display:flex;align-items:center;gap:12px;width:100%;margin-top:10px;padding:12px 14px;text-align:left;background:var(--card);border:1px solid var(--line);border-radius:16px;overflow-wrap:anywhere}
+.item .names{flex:1;min-width:0}
+.item b{display:block;font-size:20px;line-height:1.3}
+.item small{font-size:16px;color:var(--sub)}
+.item::after{content:'›';font-size:26px;color:var(--sub)}
+#search{margin-top:14px}
+#detailDlg{width:100vw;max-width:none;height:100dvh;max-height:none;border-radius:0;padding:16px;background:var(--bg)}
+#detailDlg[open]{animation:grow .22s ease-out}
+#detailDlg>*{max-width:528px;margin-inline:auto}
+#back{display:block;margin-left:max(0px,calc(50% - 264px));background:none;color:var(--main);font-weight:bold;padding-left:0}
+@keyframes grow{from{transform:scale(.85);opacity:0}}
+@media(prefers-reduced-motion:reduce){#detailDlg[open]{animation:none}}
+.card .row button{flex:1;padding:8px 4px;white-space:nowrap;background:none;border:1px solid var(--line)}
+#add{width:100%;min-height:56px;margin-top:16px;font-size:20px}
+details{margin-top:24px;border-top:1px solid var(--line)}
+summary{display:flex;align-items:center;color:var(--sub);cursor:pointer}
+summary::after{content:'열기';margin-left:auto}
+details[open] summary::after{content:'닫기'}
+dialog{border:0;border-radius:20px;padding:22px;width:min(92vw,440px);background:var(--card);color:var(--ink)}
+dialog b{font-size:21px}
+dialog .row button{flex:1}
+dialog::backdrop{background:#0009}
+.note{font-size:16px;color:var(--sub)}
+.err{color:var(--err);margin:0}
+#toast{position:fixed;inset:auto auto 24px 50%;margin:0;border:0;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:12px 20px;border-radius:12px;width:max-content;max-width:90vw}
 [hidden]{display:none!important}
 </style>
 </head>
 <body>
-<h1>우리집 수첩</h1>
+<h1>보안 수첩</h1>
 <div class="row tabs"><button id="tabSite">사이트</button><button id="tabBank">계좌</button></div>
+<input type="search" id="search" aria-label="찾기" placeholder="찾기" autocomplete="off">
 <div id="list"></div>
-<div class="row"><button id="add" class="main" style="flex:1">새로 추가</button></div>
-<div class="row"><button id="backup">백업 저장</button><button id="restore">백업 불러오기</button><button id="changePin">암호 바꾸기</button></div>
-<p class="note">아이디, 비밀번호, 계좌번호는 누르면 복사됩니다.</p>
-<p class="note">계좌 비밀번호, 보안카드 번호, 인증서 비밀번호는 적지 마세요.</p>
+<button id="add" class="main">새로 추가</button>
+<p class="note">아이디, 비밀번호, 계좌번호는 누르면 복사됩니다.<br>계좌 비밀번호, 보안카드 번호, 인증서 비밀번호는 적지 마세요.</p>
+<details><summary>백업과 암호 관리</summary><div class="row"><button id="backup">백업 저장</button><button id="restore">백업 불러오기</button><button id="changePin">암호 바꾸기</button></div></details>
 <input type="file" id="file" hidden>
 
 <dialog id="pinDlg"><form method="dialog">
@@ -49,7 +85,8 @@ dialog::backdrop{background:#0008}
   <b id="editTitle"></b><div id="fields"></div>
   <div class="row"><button class="main">저장</button><button type="button" id="editCancel">취소</button></div>
 </form></dialog>
-<div id="toast" role="status" hidden></div>
+<dialog id="detailDlg" aria-label="자세히 보기"><button id="back">‹ 목록으로</button><div id="detail"></div></dialog>
+<div id="toast" role="status" popover="manual"></div>
 
 <script>
 const $ = id => document.getElementById(id);
@@ -62,7 +99,7 @@ const KINDS = {
 };
 // 저장 형태: {salt, check, items:[{id, kind, name, owner, user, secret}]}  check와 secret은 암호문
 let data = JSON.parse(localStorage.getItem(STORE) || 'null');
-let kind = 'site', key = null, shown = {}, timer, editing = null;
+let kind = 'site', key = null, shown = {}, timer, editing = null, detailId = null;
 
 const b64 = buf => btoa(String.fromCharCode(...new Uint8Array(buf)));
 const unb64 = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
@@ -82,8 +119,9 @@ async function decrypt(k, box) {
 
 function save(next) { localStorage.setItem(STORE, JSON.stringify(next)); data = next; }
 function toast(msg) {
-  $('toast').textContent = msg; $('toast').hidden = false;
-  clearTimeout(toast.t); toast.t = setTimeout(() => $('toast').hidden = true, 3000);
+  // popover는 열려 있는 창보다 위에 보인다
+  $('toast').hidePopover(); $('toast').textContent = msg; $('toast').showPopover();
+  clearTimeout(toast.t); toast.t = setTimeout(() => $('toast').hidePopover(), 3000);
 }
 function lock() { clearTimeout(timer); key = null; shown = {}; render(); }
 
@@ -130,21 +168,44 @@ function getKey(change = false) {
 
 function el(tag, text, cls) { const n = document.createElement(tag); n.textContent = text || ''; if (cls) n.className = cls; return n; }
 function btn(text, fn) { const b = el('button', text); b.onclick = fn; return b; }
-function tap(text, fn) { const b = btn(text, fn); b.className = 'tap'; return b; }
+function tap(label, text, fn) {
+  const b = btn('', fn), v = el('span', '', 'v');
+  b.className = 'tap'; v.append(el('small', label), text); b.append(v, el('i', '복사'));
+  return b;
+}
 async function copy(text) {
   try { await navigator.clipboard.writeText(text); toast('복사했습니다'); } catch { toast('복사하지 못했습니다'); }
 }
 
 function render() {
-  $('tabSite').className = kind === 'site' ? 'main' : '';
-  $('tabBank').className = kind === 'bank' ? 'main' : '';
+  $('tabSite').className = kind === 'site' ? 'on' : '';
+  $('tabBank').className = kind === 'bank' ? 'on' : '';
   const items = data ? data.items.filter(i => i.kind === kind) : [];
-  $('list').replaceChildren(...(items.length ? items.map(card) : [el('p', '아직 저장한 ' + KINDS[kind].title + ' 정보가 없습니다.', 'note')]));
+  const word = $('search').value.trim().toLowerCase();
+  const found = items.filter(i => [i.name, i.owner, i.user].some(v => v?.toLowerCase().includes(word)));
+  $('search').hidden = !items.length;
+  $('list').replaceChildren(...(found.length ? found.map(listItem) :
+    [el('p', items.length ? '찾는 내용이 없습니다.' : '아직 저장한 ' + KINDS[kind].title + ' 정보가 없습니다.', 'note')]));
+  const item = items.find(i => i.id === detailId);
+  $('detail').replaceChildren(...(item ? [card(item)] : []));
+  if (!item) $('detailDlg').close();
+}
+function mark(item) { return el('span', [...item.name][0], 'mark'); }
+function listItem(item) {
+  const b = btn('', () => { detailId = item.id; render(); $('detailDlg').showModal(); });
+  const names = el('span', '', 'names');
+  names.append(el('b', item.name), el('small', item.kind === 'site' ? item.user : item.owner));
+  b.className = 'item'; b.append(mark(item), names);
+  return b;
 }
 function card(item) {
   const spec = KINDS[item.kind], c = el('div', '', 'card'), open = item.id in shown;
-  c.append(el('b', item.name));
-  for (const [f, label] of spec.fields.slice(1)) if (item[f]) c.append(f === 'user' ? tap(label + ': ' + item[f], () => copy(item[f])) : el('div', label + ': ' + item[f]));
+  const head = el('div', '', 'head'), names = el('div');
+  names.append(el('b', item.name));
+  if (item.owner) names.append(el('small', spec.fields[1][1] + ': ' + item.owner));
+  head.append(mark(item), names);
+  c.append(head);
+  if (item.user) c.append(tap('아이디', item.user, () => copy(item.user)));
   // 암호를 입력해야 풀리고, 풀리면 화면에 보여 준다
   const reveal = async () => {
     const k = await getKey(); if (!k) return null;
@@ -153,7 +214,7 @@ function card(item) {
     shown[item.id] = text; render();
     return text;
   };
-  c.append(tap(spec.secret + ': ' + (open ? shown[item.id] : '••••••'), async () => {
+  c.append(tap(spec.secret, open ? shown[item.id] : '••••••', async () => {
     const text = await reveal(); if (text !== null) copy(text);
   }));
   const row = el('div', '', 'row');
@@ -186,19 +247,23 @@ $('editDlg').querySelector('form').onsubmit = async e => {
   const k = await getKey(); if (!k) return;
   const item = {...v, id: editing?.id || crypto.randomUUID(), kind, secret: await encrypt(k, v.secret)};
   save({...data, items: editing ? data.items.map(i => i.id === item.id ? item : i) : [...data.items, item]});
-  delete shown[item.id];
+  delete shown[item.id]; $('search').value = '';
   $('editDlg').close(); render(); toast('저장했습니다');
 };
 $('editDlg').onclose = () => $('fields').replaceChildren();
 $('editCancel').onclick = () => $('editDlg').close();
 $('add').onclick = async () => { if (data || await getKey()) openEdit(null); };
-$('tabSite').onclick = () => { kind = 'site'; render(); };
-$('tabBank').onclick = () => { kind = 'bank'; render(); };
+function showKind(next) { kind = next; $('search').value = ''; render(); }
+$('tabSite').onclick = () => showKind('site');
+$('tabBank').onclick = () => showKind('bank');
+$('search').oninput = render;
+$('back').onclick = () => $('detailDlg').close();
+$('detailDlg').onclose = () => { detailId = null; shown = {}; render(); };
 
 $('backup').onclick = () => {
   if (!data) return toast('저장한 내용이 없습니다');
   const a = el('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify(data)], {type: 'application/json'}));
-  a.download = '우리집수첩-백업-' + new Date().toLocaleDateString('sv') + '.json'; a.click();
+  a.download = '보안수첩-백업-' + new Date().toLocaleDateString('sv') + '.json'; a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 10000);
 };
 $('changePin').onclick = async () => {

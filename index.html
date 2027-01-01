@@ -32,7 +32,7 @@ dialog::backdrop{background:#0008}
 <div class="row tabs"><button id="tabSite">사이트</button><button id="tabBank">계좌</button></div>
 <div id="list"></div>
 <div class="row"><button id="add" class="main" style="flex:1">새로 추가</button></div>
-<div class="row"><button id="backup">백업 저장</button><button id="restore">백업 불러오기</button></div>
+<div class="row"><button id="backup">백업 저장</button><button id="restore">백업 불러오기</button><button id="changePin">암호 바꾸기</button></div>
 <p class="note">아이디, 비밀번호, 계좌번호는 누르면 복사됩니다.</p>
 <p class="note">계좌 비밀번호, 보안카드 번호, 인증서 비밀번호는 적지 마세요.</p>
 <input type="file" id="file" hidden>
@@ -87,20 +87,21 @@ function toast(msg) {
 }
 function lock() { clearTimeout(timer); key = null; shown = {}; render(); }
 
-// 암호를 물어 열쇠를 돌려준다. 취소하면 null. 처음이면 암호를 새로 정한다.
-function getKey() {
-  if (key) { clearTimeout(timer); timer = setTimeout(lock, SHOW_MS); return Promise.resolve(key); }
-  const first = !data;
-  $('pinTitle').textContent = first ? '사용할 암호를 정해 주세요' : '암호를 입력해 주세요';
+// 암호를 물어 열쇠를 돌려준다. 취소하면 null. 처음이거나 change면 암호를 새로 정한다.
+function getKey(change = false) {
+  const oldKey = key;
+  if (key && !change) { clearTimeout(timer); timer = setTimeout(lock, SHOW_MS); return Promise.resolve(key); }
+  const first = !data || change;
+  $('pinTitle').textContent = change ? '새 암호를 정해 주세요' : first ? '사용할 암호를 정해 주세요' : '암호를 입력해 주세요';
   $('pinNote').textContent = first ? '숫자 6자리 이상. 잊어버리면 저장한 내용을 되살릴 수 없습니다.' : '';
   $('pin2Row').hidden = !first;
   $('pin1').value = $('pin2').value = $('pinErr').textContent = '';
   $('pinDlg').showModal();
   return new Promise(resolve => {
-    let busy = false;
-    const finish = k => { $('pinDlg').onclose = null; $('pinDlg').close(); $('pin1').value = $('pin2').value = ''; resolve(k); };
-    $('pinDlg').onclose = () => finish(null);
-    $('pinCancel').onclick = () => finish(null);
+    let busy = false, result = null;
+    // close 이벤트는 늦게 온다. 그 뒤에 넘겨야 이어서 여는 창이 함께 닫히지 않는다.
+    $('pinDlg').onclose = () => { $('pin1').value = $('pin2').value = ''; resolve(result); };
+    $('pinCancel').onclick = () => $('pinDlg').close();
     $('pinDlg').querySelector('form').onsubmit = async e => {
       e.preventDefault();
       if (busy) return;
@@ -111,13 +112,16 @@ function getKey() {
       try {
         const salt = first ? b64(crypto.getRandomValues(new Uint8Array(16))) : data.salt;
         const k = await deriveKey(pin, salt);
-        if (first) save({salt, check: await encrypt(k, 'ok'), items: []});
+        let next;
+        if (first) next = {salt, check: await encrypt(k, 'ok'), items: change ? await Promise.all(data.items.map(async i =>
+          ({...i, secret: await encrypt(k, await decrypt(oldKey, i.secret))}))) : []};
         else await decrypt(k, data.check);
         if (!$('pinDlg').open) return;
+        if (next) save(next);
         key = k; clearTimeout(timer); timer = setTimeout(lock, SHOW_MS);
-        finish(k);
+        result = k; $('pinDlg').close();
       } catch (err) {
-        $('pinErr').textContent = err.name === 'OperationError' ? '암호가 맞지 않습니다.' : '처리하지 못했습니다: ' + err.message;
+        $('pinErr').textContent = !first && err.name === 'OperationError' ? '암호가 맞지 않습니다.' : '처리하지 못했습니다: ' + err.message;
         $('pin1').select();
       } finally { busy = false; }
     };
@@ -196,6 +200,11 @@ $('backup').onclick = () => {
   const a = el('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify(data)], {type: 'application/json'}));
   a.download = '우리집수첩-백업-' + new Date().toLocaleDateString('sv') + '.json'; a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+};
+$('changePin').onclick = async () => {
+  if (data) { lock(); if (!await getKey() || !await getKey(true)) return; }
+  else if (!await getKey()) return;
+  lock(); toast('암호를 정했습니다. 백업도 새로 저장해 주세요.');
 };
 $('restore').onclick = () => $('file').click();
 $('file').onchange = async () => {

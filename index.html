@@ -1,0 +1,219 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<!-- default-src 'none': 이 페이지는 어떤 서버와도 통신하지 못한다 -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; form-action 'none'">
+<title>우리집 수첩</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0 auto;max-width:560px;padding:16px;font:18px/1.5 sans-serif;background:#f4f5f2;color:#1d2521}
+h1{font-size:24px;margin:0 0 12px}
+button,input{font:inherit;min-height:48px;border-radius:10px;border:1px solid #aab3ad;padding:8px 14px;background:#fff;color:inherit}
+input{width:100%}
+label{display:block;margin:10px 0}
+.main{background:#1f5c45;color:#fff;border-color:#1f5c45}
+.row{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
+.tabs button{flex:1}
+.card{background:#fff;border-radius:12px;padding:14px;margin-top:12px;overflow-wrap:anywhere}
+.card b{font-size:20px}
+.tap{display:block;width:100%;margin-top:8px;text-align:left;background:#eef3ef;overflow-wrap:anywhere}
+dialog{border:0;border-radius:14px;padding:18px;width:min(92vw,440px)}
+dialog::backdrop{background:#0008}
+.note{font-size:16px;color:#4d5952}
+.err{color:#b3261e;margin:0}
+#toast{position:fixed;bottom:20px;left:50%;transform:translateX(-50%);background:#1d2521;color:#fff;padding:10px 18px;border-radius:10px;width:max-content;max-width:90vw}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<h1>우리집 수첩</h1>
+<div class="row tabs"><button id="tabSite">사이트</button><button id="tabBank">계좌</button></div>
+<div id="list"></div>
+<div class="row"><button id="add" class="main" style="flex:1">새로 추가</button></div>
+<div class="row"><button id="backup">백업 저장</button><button id="restore">백업 불러오기</button></div>
+<p class="note">아이디, 비밀번호, 계좌번호는 누르면 복사됩니다.</p>
+<p class="note">계좌 비밀번호, 보안카드 번호, 인증서 비밀번호는 적지 마세요.</p>
+<input type="file" id="file" hidden>
+
+<dialog id="pinDlg"><form method="dialog">
+  <b id="pinTitle"></b><p class="note" id="pinNote"></p>
+  <label>암호<input id="pin1" type="password" inputmode="numeric" autocomplete="off"></label>
+  <label id="pin2Row">암호 한 번 더<input id="pin2" type="password" inputmode="numeric" autocomplete="off"></label>
+  <p class="err" id="pinErr" role="alert"></p>
+  <div class="row"><button class="main">확인</button><button type="button" id="pinCancel">취소</button></div>
+</form></dialog>
+
+<dialog id="editDlg"><form method="dialog">
+  <b id="editTitle"></b><div id="fields"></div>
+  <div class="row"><button class="main">저장</button><button type="button" id="editCancel">취소</button></div>
+</form></dialog>
+<div id="toast" role="status" hidden></div>
+
+<script>
+const $ = id => document.getElementById(id);
+const STORE = 'family-notebook';
+const ITER = 600000;
+const SHOW_MS = 30000;
+const KINDS = {
+  site: {title: '사이트', fields: [['name', '사이트 이름'], ['owner', '아이디 주인'], ['user', '아이디']], secret: '비밀번호'},
+  bank: {title: '계좌', fields: [['name', '은행'], ['owner', '예금주']], secret: '계좌번호'},
+};
+// 저장 형태: {salt, check, items:[{id, kind, name, owner, user, secret}]}  check와 secret은 암호문
+let data = JSON.parse(localStorage.getItem(STORE) || 'null');
+let kind = 'site', key = null, shown = {}, timer, editing = null;
+
+const b64 = buf => btoa(String.fromCharCode(...new Uint8Array(buf)));
+const unb64 = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
+
+async function deriveKey(pin, salt) {
+  const raw = await crypto.subtle.importKey('raw', new TextEncoder().encode(pin), 'PBKDF2', false, ['deriveKey']);
+  return crypto.subtle.deriveKey({name: 'PBKDF2', hash: 'SHA-256', salt: unb64(salt), iterations: ITER},
+    raw, {name: 'AES-GCM', length: 256}, false, ['encrypt', 'decrypt']);
+}
+async function encrypt(k, text) {
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  return {iv: b64(iv), ct: b64(await crypto.subtle.encrypt({name: 'AES-GCM', iv}, k, new TextEncoder().encode(text)))};
+}
+async function decrypt(k, box) {
+  return new TextDecoder().decode(await crypto.subtle.decrypt({name: 'AES-GCM', iv: unb64(box.iv)}, k, unb64(box.ct)));
+}
+
+function save(next) { localStorage.setItem(STORE, JSON.stringify(next)); data = next; }
+function toast(msg) {
+  $('toast').textContent = msg; $('toast').hidden = false;
+  clearTimeout(toast.t); toast.t = setTimeout(() => $('toast').hidden = true, 3000);
+}
+function lock() { clearTimeout(timer); key = null; shown = {}; render(); }
+
+// 암호를 물어 열쇠를 돌려준다. 취소하면 null. 처음이면 암호를 새로 정한다.
+function getKey() {
+  if (key) { clearTimeout(timer); timer = setTimeout(lock, SHOW_MS); return Promise.resolve(key); }
+  const first = !data;
+  $('pinTitle').textContent = first ? '사용할 암호를 정해 주세요' : '암호를 입력해 주세요';
+  $('pinNote').textContent = first ? '숫자 6자리 이상. 잊어버리면 저장한 내용을 되살릴 수 없습니다.' : '';
+  $('pin2Row').hidden = !first;
+  $('pin1').value = $('pin2').value = $('pinErr').textContent = '';
+  $('pinDlg').showModal();
+  return new Promise(resolve => {
+    let busy = false;
+    const finish = k => { $('pinDlg').onclose = null; $('pinDlg').close(); $('pin1').value = $('pin2').value = ''; resolve(k); };
+    $('pinDlg').onclose = () => finish(null);
+    $('pinCancel').onclick = () => finish(null);
+    $('pinDlg').querySelector('form').onsubmit = async e => {
+      e.preventDefault();
+      if (busy) return;
+      const pin = $('pin1').value;
+      if (first && !/^\d{6,}$/.test(pin)) return $('pinErr').textContent = '숫자 6자리 이상으로 정해 주세요.';
+      if (first && pin !== $('pin2').value) return $('pinErr').textContent = '두 암호가 서로 다릅니다.';
+      busy = true; $('pinErr').textContent = '';
+      try {
+        const salt = first ? b64(crypto.getRandomValues(new Uint8Array(16))) : data.salt;
+        const k = await deriveKey(pin, salt);
+        if (first) save({salt, check: await encrypt(k, 'ok'), items: []});
+        else await decrypt(k, data.check);
+        if (!$('pinDlg').open) return;
+        key = k; clearTimeout(timer); timer = setTimeout(lock, SHOW_MS);
+        finish(k);
+      } catch (err) {
+        $('pinErr').textContent = err.name === 'OperationError' ? '암호가 맞지 않습니다.' : '처리하지 못했습니다: ' + err.message;
+        $('pin1').select();
+      } finally { busy = false; }
+    };
+  });
+}
+
+function el(tag, text, cls) { const n = document.createElement(tag); n.textContent = text || ''; if (cls) n.className = cls; return n; }
+function btn(text, fn) { const b = el('button', text); b.onclick = fn; return b; }
+function tap(text, fn) { const b = btn(text, fn); b.className = 'tap'; return b; }
+async function copy(text) {
+  try { await navigator.clipboard.writeText(text); toast('복사했습니다'); } catch { toast('복사하지 못했습니다'); }
+}
+
+function render() {
+  $('tabSite').className = kind === 'site' ? 'main' : '';
+  $('tabBank').className = kind === 'bank' ? 'main' : '';
+  const items = data ? data.items.filter(i => i.kind === kind) : [];
+  $('list').replaceChildren(...(items.length ? items.map(card) : [el('p', '아직 저장한 ' + KINDS[kind].title + ' 정보가 없습니다.', 'note')]));
+}
+function card(item) {
+  const spec = KINDS[item.kind], c = el('div', '', 'card'), open = item.id in shown;
+  c.append(el('b', item.name));
+  for (const [f, label] of spec.fields.slice(1)) if (item[f]) c.append(f === 'user' ? tap(label + ': ' + item[f], () => copy(item[f])) : el('div', label + ': ' + item[f]));
+  // 암호를 입력해야 풀리고, 풀리면 화면에 보여 준다
+  const reveal = async () => {
+    const k = await getKey(); if (!k) return null;
+    const text = await decrypt(k, item.secret);
+    if (key !== k) return null;
+    shown[item.id] = text; render();
+    return text;
+  };
+  c.append(tap(spec.secret + ': ' + (open ? shown[item.id] : '••••••'), async () => {
+    const text = await reveal(); if (text !== null) copy(text);
+  }));
+  const row = el('div', '', 'row');
+  row.append(open ? btn('가리기', lock) : btn('보기', reveal));
+  row.append(btn('고치기', async () => {
+    const k = await getKey(); if (k) openEdit(item, await decrypt(k, item.secret));
+  }), btn('지우기', async () => {
+    if (!await getKey() || !confirm(item.name + ' 정보를 지울까요?')) return;
+    save({...data, items: data.items.filter(i => i.id !== item.id)}); render();
+  }));
+  c.append(row);
+  return c;
+}
+
+function openEdit(item, secret) {
+  editing = item;
+  const spec = KINDS[kind];
+  $('editTitle').textContent = spec.title + (item ? ' 고치기' : ' 추가');
+  $('fields').replaceChildren(...[...spec.fields, ['secret', spec.secret]].map(([f, label]) => {
+    const l = el('label', label), i = el('input');
+    i.name = f; i.required = f !== 'owner'; i.autocomplete = 'off'; i.autocapitalize = 'none'; i.spellcheck = false;
+    i.value = f === 'secret' ? secret || '' : item?.[f] || '';
+    l.append(i); return l;
+  }));
+  $('editDlg').showModal();
+}
+$('editDlg').querySelector('form').onsubmit = async e => {
+  e.preventDefault();
+  const v = Object.fromEntries([...$('fields').querySelectorAll('input')].map(i => [i.name, i.value.trim()]));
+  const k = await getKey(); if (!k) return;
+  const item = {...v, id: editing?.id || crypto.randomUUID(), kind, secret: await encrypt(k, v.secret)};
+  save({...data, items: editing ? data.items.map(i => i.id === item.id ? item : i) : [...data.items, item]});
+  delete shown[item.id];
+  $('editDlg').close(); render(); toast('저장했습니다');
+};
+$('editDlg').onclose = () => $('fields').replaceChildren();
+$('editCancel').onclick = () => $('editDlg').close();
+$('add').onclick = async () => { if (data || await getKey()) openEdit(null); };
+$('tabSite').onclick = () => { kind = 'site'; render(); };
+$('tabBank').onclick = () => { kind = 'bank'; render(); };
+
+$('backup').onclick = () => {
+  if (!data) return toast('저장한 내용이 없습니다');
+  const a = el('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify(data)], {type: 'application/json'}));
+  a.download = '우리집수첩-백업-' + new Date().toLocaleDateString('sv') + '.json'; a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+};
+$('restore').onclick = () => $('file').click();
+$('file').onchange = async () => {
+  const f = $('file').files[0]; $('file').value = '';
+  if (!f) return;
+  let d;
+  try { d = JSON.parse(await f.text()); } catch {}
+  const box = b => typeof b?.iv === 'string' && typeof b?.ct === 'string';
+  if (typeof d?.salt !== 'string' || !box(d.check) || !Array.isArray(d.items) ||
+      !d.items.every(i => i && typeof i.id === 'string' && Object.hasOwn(KINDS, i.kind) && box(i.secret))) return toast('백업 파일이 아닙니다');
+  if (data && !confirm('지금 저장된 내용이 백업 내용으로 모두 바뀝니다. 계속할까요?')) return;
+  save(d); lock(); toast('불러왔습니다. 백업할 때 쓰던 암호를 사용하세요.');
+};
+
+document.addEventListener('visibilitychange', () => { if (document.hidden) lock(); });
+navigator.storage?.persist?.();
+if (!crypto.subtle) { $('add').disabled = true; toast('https 주소로 열어야 사용할 수 있습니다'); }
+render();
+</script>
+</body>
+</html>

@@ -55,6 +55,9 @@ label{display:block;margin:12px 0}
 .link .mark{width:36px;height:36px;border-radius:11px;font-size:17px}
 .link .names{flex:1;min-width:0}
 .link button{background:none;color:var(--sub)}
+#whoBar button{flex:1;min-width:0;padding:8px 6px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;border:1px solid var(--line);background:var(--card);border-radius:99px}
+#whoBar button.on{background:var(--main);border-color:var(--main);color:var(--on);font-weight:bold}
+#whoBar:empty,#sortBar:empty{display:none}
 #sortBar{justify-content:flex-end}
 #sortBar button{background:none;color:var(--main);font-weight:bold;padding:8px 4px;margin-left:12px}
 div.item{cursor:grab;user-select:none;-webkit-user-select:none}
@@ -92,11 +95,12 @@ dialog::backdrop{background:#0009}
 <h1>보안 수첩</h1>
 <div class="row tabs" id="tabs"></div>
 <input type="search" id="search" aria-label="찾기" placeholder="찾기" autocomplete="off">
+<div id="whoBar" class="row"></div>
 <div id="sortBar" class="row"></div>
 <div id="list"></div>
 <button id="add" class="main">새로 추가</button>
 <p class="note">아이디, 비밀번호, 계좌번호, 카드번호는 누르면 복사됩니다.<br>계좌 비밀번호, 보안카드 번호, 인증서 비밀번호는 적지 마세요.</p>
-<details><summary>백업과 암호 관리</summary><div class="row"><button id="backup">백업 저장</button><button id="restore">백업 불러오기</button><button id="bulk">한꺼번에 넣기</button><button id="changePin">암호 바꾸기</button></div></details>
+<details><summary>백업과 암호 관리</summary><div class="row"><button id="backup">백업 저장</button><button id="restore">백업 불러오기</button><button id="bulk">한꺼번에 넣기</button><button id="changeMe">주 사용자 바꾸기</button><button id="changePin">암호 바꾸기</button></div></details>
 <input type="file" id="file" hidden>
 
 <dialog id="pinDlg"><form method="dialog">
@@ -112,6 +116,10 @@ dialog::backdrop{background:#0009}
   <div class="row"><button class="main">저장</button><button type="button" id="editCancel">취소</button></div>
 </form></dialog>
 <dialog id="detailDlg" class="full" aria-label="자세히 보기"><button id="back" class="back">‹ 목록으로</button><div id="detail"></div></dialog>
+<dialog id="meDlg" aria-labelledby="meTitle"><form method="dialog"><b id="meTitle">주로 쓰는 분의 이름을 적어 주세요</b>
+<p class="note">아이디 주인, 예금주, 카드의 이름 칸에 자동으로 들어갑니다. 저장할 때마다 바꿀 수 있습니다.</p>
+<label>이름<input id="meName" required pattern=".*\S.*" autocomplete="off"></label>
+<div class="row"><button class="main">확인</button><button type="button" id="meCancel">취소</button></div></form></dialog>
 <dialog id="linkDlg" aria-label="사이트 추가"><form method="dialog"><b>이 아이디로 로그인하는 사이트</b>
 <label>사이트 이름<input id="linkName" required pattern=".*[^\s,].*" autocomplete="off"></label><p class="note">쉼표(,)로 나누면 여러 개를 한 번에 넣을 수 있습니다.</p>
 <div class="row"><button class="main">추가</button><button type="button" id="linkCancel">취소</button></div></form></dialog>
@@ -128,6 +136,7 @@ dialog::backdrop{background:#0009}
 <script>
 const $ = id => document.getElementById(id);
 const STORE = 'family-notebook';
+const ME = 'family-notebook-me';
 const ITER = 600000;
 const SHOW_MS = 30000;
 const KINDS = {
@@ -155,6 +164,7 @@ const LOGOS = [
 // 저장 형태: {salt, check, items:[{id, kind, name, owner, user, links, secret}]}  check와 secret은 암호문
 let data = JSON.parse(localStorage.getItem(STORE) || 'null');
 let kind = 'site', key = null, shown = {}, timer, editing = null, detailId = null, sorting = false;
+let me = localStorage.getItem(ME) || '', who = 'all'; // 주 사용자 이름, 목록 나누기(all/me/other)
 
 const b64 = buf => btoa(String.fromCharCode(...new Uint8Array(buf)));
 const unb64 = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
@@ -242,6 +252,13 @@ async function copy(text) {
   try { await navigator.clipboard.writeText(text); toast('복사했습니다'); } catch { toast('복사하지 못했습니다'); }
 }
 
+const plain = name => (name || '').replace(/\s/g, '');
+const isMine = item => plain(item.owner) === plain(me);
+const inWho = item => who === 'all' || isMine(item) === (who === 'me');
+function askMe() {
+  $('meName').value = me; $('meCancel').hidden = !me;
+  $('meDlg').showModal();
+}
 function render() {
   $('tabs').replaceChildren(...Object.keys(KINDS).map(k => {
     const b = btn(KINDS[k].title, () => showKind(k));
@@ -251,14 +268,21 @@ function render() {
   const items = data ? data.items.filter(i => i.kind === kind) : [];
   if (items.length < 2) sorting = false;
   const word = $('search').value.trim().toLowerCase();
-  const found = items.filter(i => [i.name, i.owner, i.user, ...(i.links || [])].some(v => v?.toLowerCase().includes(word)));
+  const hasOwner = KINDS[kind].fields.some(([f]) => f === 'owner');
+  const showWho = hasOwner && items.length > 0 && !sorting;
+  $('whoBar').replaceChildren(...(showWho ? [['all', '전체'], ['me', me], ['other', '그 외']].map(([w, text]) => {
+    const b = btn(text, () => { who = w; render(); });
+    b.ariaPressed = String(who === w); if (who === w) b.className = 'on';
+    return b;
+  }) : []));
+  const found = items.filter(i => !showWho || inWho(i)).filter(i => [i.name, i.owner, i.user, ...(i.links || [])].some(v => v?.toLowerCase().includes(word)));
   $('search').hidden = !items.length || sorting;
   $('sortBar').replaceChildren(...(items.length < 2 || word ? [] : sorting ? [
     btn('가나다순으로', () => reorder([...items].sort((a, b) => a.name.localeCompare(b.name, 'ko')))),
     btn('다 됐어요', () => { sorting = false; render(); }),
   ] : [btn('순서 바꾸기', () => { sorting = true; render(); })]));
   $('list').replaceChildren(...(found.length ? found.map(sorting ? sortItem : listItem) :
-    [el('p', items.length ? '찾는 내용이 없습니다.' : '아직 저장한 ' + KINDS[kind].title + ' 정보가 없습니다.', 'note')]));
+    [el('p', items.length ? (word ? '찾는 내용이 없습니다.' : '여기에 해당하는 내용이 없습니다.') : '아직 저장한 ' + KINDS[kind].title + ' 정보가 없습니다.', 'note')]));
   const item = items.find(i => i.id === detailId);
   $('detail').replaceChildren(...(item ? [card(item)] : []));
   if (!item) $('detailDlg').close();
@@ -415,7 +439,7 @@ function openEdit(item, secret) {
   $('fields').replaceChildren(...fieldsOf(kind).map(([f, label]) => {
     const l = el('label', label), i = el('input');
     i.name = f; i.required = !optional(f); i.autocomplete = 'off'; i.autocapitalize = 'none'; i.spellcheck = false;
-    i.value = (f.startsWith('secret') ? parts[f.slice(6)] : item?.[f]) || '';
+    i.value = (f.startsWith('secret') ? parts[f.slice(6)] : item ? item[f] : f === 'owner' ? me : '') || '';
     l.append(i); return l;
   }));
   $('editDlg').showModal();
@@ -429,6 +453,7 @@ $('editDlg').querySelector('form').onsubmit = async e => {
   if (links) item.links = links;
   save({...data, items: editing ? data.items.map(i => i.id === item.id ? item : i) : [...data.items, item]});
   delete shown[item.id]; $('search').value = '';
+  if (!inWho(item)) who = 'all';
   $('editDlg').close(); render(); toast('저장했습니다');
 };
 $('editDlg').onclose = () => $('fields').replaceChildren();
@@ -497,7 +522,7 @@ function bulkCard(item) {
   return c;
 }
 function countBulk() { $('bulkCount').textContent = $('bulkList').children.length + '개를 찾았습니다'; }
-$('bulk').onclick = () => { $('bulkIn').hidden = false; $('bulkOut').hidden = true; $('bulkDlg').showModal(); };
+$('bulk').onclick = () => { $('bulkOwner').value = me; $('bulkIn').hidden = false; $('bulkOut').hidden = true; $('bulkDlg').showModal(); };
 $('bulkParse').onclick = () => {
   const {items, left} = parseNotes($('bulkText').value);
   if (!items.length) return toast('나눌 수 있는 내용이 없습니다');
@@ -517,15 +542,20 @@ $('bulkOut').onsubmit = async e => {
   const k = await getKey(); if (!k || !$('bulkDlg').open) return;
   const added = await Promise.all(rows.map(v => pack(k, crypto.randomUUID(), v.kind, {...v, owner: v.owner || owner})));
   save({...data, items: [...data.items, ...added]});
-  $('bulkDlg').close(); $('search').value = ''; render(); toast(added.length + '개를 저장했습니다. 백업도 저장해 주세요.');
+  $('bulkDlg').close(); $('search').value = ''; who = 'all'; render(); toast(added.length + '개를 저장했습니다. 백업도 저장해 주세요.');
 };
 
 $('backup').onclick = () => {
   if (!data) return toast('저장한 내용이 없습니다');
-  const a = el('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify(data)], {type: 'application/json'}));
+  const a = el('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify({...data, me})], {type: 'application/json'}));
   a.download = '보안수첩-백업-' + new Date().toLocaleDateString('sv') + '.json'; a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 10000);
 };
+function setMe(name) { me = name.trim(); localStorage.setItem(ME, me); }
+$('changeMe').onclick = askMe;
+$('meCancel').onclick = () => $('meDlg').close();
+$('meDlg').querySelector('form').onsubmit = () => { setMe($('meName').value); render(); };
+$('meDlg').onclose = () => { if (!me) askMe(); }; // 이름은 꼭 받는다. 뒤로 가기로 닫아도 다시 묻는다
 $('changePin').onclick = async () => {
   if (data) { lock(); if (!await getKey() || !await getKey(true)) return; }
   else if (!await getKey()) return;
@@ -542,13 +572,14 @@ $('file').onchange = async () => {
       !d.items.every(i => i && typeof i.id === 'string' && Object.hasOwn(KINDS, i.kind) && box(i.secret) &&
         (i.links === undefined || Array.isArray(i.links) && i.links.every(l => typeof l === 'string' && l)))) return toast('백업 파일이 아닙니다');
   if (data && !confirm('지금 저장된 내용이 백업 내용으로 모두 바뀝니다. 계속할까요?')) return;
-  save(d); lock(); toast('불러왔습니다. 백업할 때 쓰던 암호를 사용하세요.');
+  const {me: savedMe, ...rest} = d;
+  if (typeof savedMe === 'string' && savedMe.trim()) setMe(savedMe);
+  who = 'all'; save(rest); lock(); toast('불러왔습니다. 백업할 때 쓰던 암호를 사용하세요.');
 };
 
 document.addEventListener('visibilitychange', () => { if (document.hidden) lock(); });
 navigator.storage?.persist?.();
 if (!crypto.subtle) { $('add').disabled = true; toast('https 주소로 열어야 사용할 수 있습니다'); }
 render();
+if (!me) askMe();
 </script>
-</body>
-</html>

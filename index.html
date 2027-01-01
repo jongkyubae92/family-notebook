@@ -162,7 +162,7 @@ const LOGOS = [
   [/^(넥슨|nexon)/i, '#000000', 'M10.714 15.358V0L0 5.697v15.358L13.29 24 24 18.303zm-9.495-1.219 7.291 1.568-7.291 3.832zm11.895 8.578L2.35 20.327l7.454-3.926 10.846 2.406z'],
 ];
 // secrets가 여러 개면 줄바꿈으로 이어 한 덩어리로 암호화한다
-// 저장 형태: {salt, check, items:[{id, kind, name, owner, user, memo, links, secret}]}  check와 secret은 암호문
+// 저장 형태: {salt, check, pub, priv, items:[{id, kind, name, owner, user, memo, links, secret}]}  check와 secret은 암호문
 let data = JSON.parse(localStorage.getItem(STORE) || 'null');
 let kind = 'site', key = null, shown = {}, timer, editing = null, detailId = null, sorting = false;
 let me = localStorage.getItem(ME) || '', who = 'all'; // 주 사용자 이름, 목록 나누기(all/me/other)
@@ -187,10 +187,33 @@ async function decrypt(k, box) {
 const openFields = kind => [...KINDS[kind].fields, ...(KINDS[kind].extra || [])];
 const fieldsOf = kind => [...KINDS[kind].fields, ...KINDS[kind].secrets.map((label, n) => ['secret' + n, label]), ...(KINDS[kind].extra || [])];
 const optional = f => ['owner', 'secret1', 'memo'].includes(f);
-async function pack(k, id, kind, v) {
+// 잠그는 열쇠(pub)는 그대로 저장해 두어 추가할 때 암호를 묻지 않는다.
+// 여는 열쇠(priv)는 암호로 잠가 두므로, 내용을 보려면 암호가 필요하다.
+const RSA = {name: 'RSA-OAEP', hash: 'SHA-256'};
+async function newKeys(pinKey) {
+  const pair = await crypto.subtle.generateKey({...RSA, modulusLength: 3072, publicExponent: new Uint8Array([1, 0, 1])}, true, ['encrypt', 'decrypt']);
+  return {pub: b64(await crypto.subtle.exportKey('spki', pair.publicKey)),
+    priv: await encrypt(pinKey, b64(await crypto.subtle.exportKey('pkcs8', pair.privateKey)))};
+}
+async function seal(pub, text) {
+  const lock = await crypto.subtle.importKey('spki', unb64(pub), RSA, false, ['encrypt']);
+  const raw = crypto.getRandomValues(new Uint8Array(32));
+  const one = await crypto.subtle.importKey('raw', raw, 'AES-GCM', false, ['encrypt']);
+  return {k: b64(await crypto.subtle.encrypt(RSA, lock, raw)), ...await encrypt(one, text)};
+}
+// k: {pin, priv}. box.k가 없으면 예전 방식(암호로 바로 잠근 것)이다
+async function unseal(k, box) {
+  if (!box.k) return decrypt(k.pin, box);
+  const raw = await crypto.subtle.decrypt(RSA, k.priv, unb64(box.k));
+  return decrypt(await crypto.subtle.importKey('raw', raw, 'AES-GCM', false, ['decrypt']), box);
+}
+// 처음이거나 예전 자료라 잠그는 열쇠가 없을 때만 암호를 묻는다
+const canSeal = async () => !!data?.pub || !!await getKey();
+
+async function pack(id, kind, v) {
   const item = {id, kind};
   for (const [f] of openFields(kind)) item[f] = v[f] || '';
-  item.secret = await encrypt(k, KINDS[kind].secrets.map((_, n) => v['secret' + n]).join('\n'));
+  item.secret = await seal(data.pub, KINDS[kind].secrets.map((_, n) => v['secret' + n]).join('\n'));
   return item;
 }
 
@@ -228,13 +251,17 @@ function getKey(change = false) {
         const salt = first ? b64(crypto.getRandomValues(new Uint8Array(16))) : data.salt;
         const k = await deriveKey(pin, salt);
         let next;
-        if (first) next = {salt, check: await encrypt(k, 'ok'), items: change ? await Promise.all(data.items.map(async i =>
-          ({...i, secret: await encrypt(k, await decrypt(oldKey, i.secret))}))) : []};
-        else await decrypt(k, data.check);
+        if (!first) await decrypt(k, data.check);
+        if (first || !data.priv) {
+          const keys = await newKeys(k);
+          next = first ? {salt, check: await encrypt(k, 'ok'), ...keys, items: []} : {...data, ...keys};
+          if (change) next.items = await Promise.all(data.items.map(async i => ({...i, secret: await seal(keys.pub, await unseal(oldKey, i.secret))})));
+        }
+        const opened = {pin: k, priv: await crypto.subtle.importKey('pkcs8', unb64(await decrypt(k, (next || data).priv)), RSA, false, ['decrypt'])};
         if (!$('pinDlg').open) return;
         if (next) save(next);
-        key = k; clearTimeout(timer); timer = setTimeout(lock, SHOW_MS);
-        result = k; $('pinDlg').close();
+        key = opened; clearTimeout(timer); timer = setTimeout(lock, SHOW_MS);
+        result = opened; $('pinDlg').close();
       } catch (err) {
         $('pinErr').textContent = !first && err.name === 'OperationError' ? '암호가 맞지 않습니다.' : '처리하지 못했습니다: ' + err.message;
         $('pin1').select();
@@ -422,7 +449,7 @@ function card(item) {
   // 암호를 입력해야 풀리고, 풀리면 화면에 보여 준다
   const reveal = async () => {
     const k = await getKey(); if (!k) return null;
-    const text = await decrypt(k, item.secret);
+    const text = await unseal(k, item.secret);
     if (key !== k) return null;
     shown[item.id] = text; render();
     return text;
@@ -439,7 +466,7 @@ function card(item) {
   const row = el('div', '', 'row');
   row.append(open ? btn('가리기', lock) : btn('보기', reveal));
   row.append(btn('고치기', async () => {
-    const k = await getKey(); if (k) openEdit(item, await decrypt(k, item.secret));
+    const k = await getKey(); if (k) openEdit(item, await unseal(k, item.secret));
   }), btn('지우기', async () => {
     if (!await getKey() || !confirm(item.name + ' 정보를 지울까요?')) return;
     save({...data, items: data.items.filter(i => i.id !== item.id)}); render();
@@ -465,8 +492,8 @@ function openEdit(item, secret) {
 $('editDlg').querySelector('form').onsubmit = async e => {
   e.preventDefault();
   const v = Object.fromEntries([...$('fields').querySelectorAll('input')].map(i => [i.name, i.value.trim()]));
-  const k = await getKey(); if (!k) return;
-  const item = await pack(k, editing?.id || crypto.randomUUID(), kind, v);
+  if (!await canSeal()) return;
+  const item = await pack(editing?.id || crypto.randomUUID(), kind, v);
   const links = data.items.find(i => i.id === item.id)?.links;
   if (links) item.links = links;
   save({...data, items: editing ? data.items.map(i => i.id === item.id ? item : i) : [...data.items, item]});
@@ -557,8 +584,8 @@ $('bulkOut').onsubmit = async e => {
   const rows = [...$('bulkList').children].map(c => Object.fromEntries([...c.querySelectorAll('input,select')].map(i => [i.name, i.value.trim()])));
   if (!rows.length) return toast('저장할 내용이 없습니다');
   const owner = $('bulkOwner').value.trim();
-  const k = await getKey(); if (!k || !$('bulkDlg').open) return;
-  const added = await Promise.all(rows.map(v => pack(k, crypto.randomUUID(), v.kind, {...v, owner: v.owner || owner})));
+  if (!await canSeal() || !$('bulkDlg').open) return;
+  const added = await Promise.all(rows.map(v => pack(crypto.randomUUID(), v.kind, {...v, owner: v.owner || owner})));
   save({...data, items: [...data.items, ...added]});
   $('bulkDlg').close(); $('search').value = ''; who = 'all'; render(); toast(added.length + '개를 저장했습니다. 백업도 저장해 주세요.');
 };
@@ -586,7 +613,7 @@ $('file').onchange = async () => {
   let d;
   try { d = JSON.parse(await f.text()); } catch {}
   const box = b => typeof b?.iv === 'string' && typeof b?.ct === 'string';
-  if (typeof d?.salt !== 'string' || !box(d.check) || !Array.isArray(d.items) ||
+  if (typeof d?.salt !== 'string' || !box(d.check) || !Array.isArray(d.items) || (d.pub !== undefined && (typeof d.pub !== 'string' || !box(d.priv))) ||
       !d.items.every(i => i && typeof i.id === 'string' && Object.hasOwn(KINDS, i.kind) && box(i.secret) &&
         (i.links === undefined || Array.isArray(i.links) && i.links.every(l => typeof l === 'string' && l)))) return toast('백업 파일이 아닙니다');
   if (data && !confirm('지금 저장된 내용이 백업 내용으로 모두 바뀝니다. 계속할까요?')) return;
